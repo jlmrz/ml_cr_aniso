@@ -131,15 +131,15 @@ def calc_all_beta_eta(
     results = {}
 
     if gen.num_sources > 1:
-        h0 = np.all(src == False, axis=1)  # is 0-hypothesis for each map (neither of sources)
+        h0 = np.all(src[:, 1:] == False, axis=1)  # is 0-hypothesis for each map (neither of sources)
         h0_xi = xi[h0]
 
         for class_idx, source_id in enumerate(gen.sources):
-            source_mask = src[:, class_idx]  # for each class (source) we get ids of maps with events coming from this source
+            source_mask = src[:, class_idx + 1]  # for each class (source) we get ids of maps with events coming from this source
             source_indices = np.where(source_mask)[0]
 
-            fractions = frac[source_indices, class_idx]
-            xi_src = xi[source_indices, class_idx].flatten()
+            fractions = frac[source_indices, class_idx + 1]
+            xi_src = xi[source_indices, class_idx + 1].flatten()
             results[str(source_id)] = _calc_beta_eta(
                 fractions, xi_src, h0_xi, alpha, beta_threshold
             )
@@ -378,7 +378,7 @@ def calc_detectable_frac(
                 args.f_src_max = float(max(f_src_max_boundary, min(th_eta * frac_search_range, 1)))
 
                 frac_search_range = np.sqrt(frac_search_range)
-                gen.sampler = f_sampler(args)
+                gen.sampler = f_sampler(args, rng=getattr(gen, 'rng', None))
                 gen.add_iso = (args.f_src_min > 0)
     finally:
         args.f_src_min = float(f_src_min)

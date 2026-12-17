@@ -46,15 +46,18 @@ class BaseGenerator(ABC):
 
         self.exposure: Exposure = create_exposure(args)
         self.n_bins_lgE = 1
+        # Keep the legacy NumPy sequence for existing Monte Carlo runs, but
+        # never let a validation or test pass rewind another generator.
+        self.seed = seed
+        self.rng = np.random.RandomState(seed)
 
         if sampler == "auto":
-            self.sampler = f_sampler(args)
+            self.sampler = f_sampler(args, rng=self.rng)
         elif sampler == 0:
             self.sampler = None  # isotropy
         else:
             self.sampler = sampler
 
-        self.seed = seed
         self.return_frac = return_frac
         self.sigmaLnE = args.sigmaLnE
         self.logEmin = np.log(args.EminData) if args.EminData is not None else  np.log(args.Emin)
@@ -212,6 +215,7 @@ class BaseGenerator(ABC):
                 / "ISO"
                 / "model_spectra"
                 / self.__args.spectrum_scenario
+                / "weighted"
                 / "iso1.0"
         )
 
@@ -253,6 +257,7 @@ class BaseGenerator(ABC):
         Method for generating single map.
         """
 
+        rng = self.rng
         if self.sampler is None or (self.add_iso and index % 2 == 0):
             Nsrc = 0
             Niso = self.Neecr
@@ -264,10 +269,10 @@ class BaseGenerator(ABC):
 
         if Nsrc > 0:
             coordinates_bank, exposure_bank = self.variants[
-                np.random.randint(len(self.variants))   # choosing random (gmf + random seed) variant
+                rng.randint(len(self.variants))   # choosing random (gmf + random seed) variant
             ]
             if self.source_weights is not None:  # mixture of events from different sources in one sample
-                sampled_src = np.random.choice(len(self.source_weights), Nsrc, p=self.source_weights)
+                sampled_src = rng.choice(len(self.source_weights), Nsrc, p=self.source_weights)
                 counts = zip(*np.unique(sampled_src, return_counts=True))
                 # This mode does not support multisource-classification yet # TODO:
                 # unique_sources = list(np.unique(sampled_src))
@@ -275,7 +280,7 @@ class BaseGenerator(ABC):
             else:  # samples, containing events from single source
                 f_idx = 0
                 if len(coordinates_bank) > 1:
-                    f_idx = np.random.randint(0, len(coordinates_bank))  # select random file (random source)
+                    f_idx = rng.randint(0, len(coordinates_bank))  # select random file (random source)
                 counts = [(f_idx, Nsrc)]
 
             for file_idx, n_src in counts:
@@ -283,7 +288,7 @@ class BaseGenerator(ABC):
 
                 log_energies = (
                         base_coordinates[:, 3]
-                        + np.random.randn(len(base_coordinates)) * self.sigmaLnE
+                        + rng.randn(len(base_coordinates)) * self.sigmaLnE
                 )
 
                 idxs = np.where(log_energies >= self.logEmin)[0]
@@ -297,11 +302,11 @@ class BaseGenerator(ABC):
                 if exposure_bank:
                     p = exposure_bank[file_idx][idxs]
                     p /= np.sum(p)
-                    src_sample = np.random.choice(
+                    src_sample = rng.choice(
                         len(coordinates), n_src, p=p, replace=True
                     )
                 else:
-                    src_sample = np.random.choice(
+                    src_sample = rng.choice(
                         len(coordinates), n_src, replace=True
                     )
                 coordinates = coordinates[src_sample]
@@ -310,23 +315,22 @@ class BaseGenerator(ABC):
         if Niso > 0:
             if self.exposure is None:
                 # A sample of events from the isotropic background
-                # np.random.seed(iso_random_seed)
-                lon_iso = np.random.uniform(-np.pi, np.pi, Niso)
-                lat_iso = np.arccos(np.random.uniform(-1, 1, Niso)) - np.pi / 2.
+                lon_iso = rng.uniform(-np.pi, np.pi, Niso)
+                lat_iso = np.arccos(rng.uniform(-1, 1, Niso)) - np.pi / 2.
             else:
                 n_iso_points = 10 * (Niso + 1)
-                lon_iso = np.random.uniform(-np.pi, np.pi, n_iso_points)
-                lat_iso = np.arccos(np.random.uniform(-1, 1, n_iso_points)) - np.pi / 2.
+                lon_iso = rng.uniform(-np.pi, np.pi, n_iso_points)
+                lat_iso = np.arccos(rng.uniform(-1, 1, n_iso_points)) - np.pi / 2.
                 p = self.exposure.gal_exposure(lon_iso * 180 / np.pi, lat_iso * 180 / np.pi)
                 p /= np.sum(p)
-                idxs = np.random.choice(n_iso_points, Niso, p=p, replace=True)
+                idxs = rng.choice(n_iso_points, Niso, p=p, replace=True)
                 lon_iso = lon_iso[idxs]
                 lat_iso = lat_iso[idxs]
 
             lnE = np.array([])
             while len(lnE) < Niso:
-                lnE_cur = np.random.choice(self.lnE_iso, Niso, p=self.p_iso, replace=True)
-                lnE_cur += np.random.randn(len(lnE_cur)) * self.sigmaLnE
+                lnE_cur = rng.choice(self.lnE_iso, Niso, p=self.p_iso, replace=True)
+                lnE_cur += rng.randn(len(lnE_cur)) * self.sigmaLnE
                 lnE = np.concatenate((lnE, lnE_cur[lnE_cur >= self.logEmin]))
             lnE = lnE[:Niso]
 
@@ -389,11 +393,20 @@ class SampleGeneratorTorch(BaseGenerator, Dataset):
     """
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._worker_seed = None
 
     def __getitem__(self, index: int) -> tuple[Tensor, Tensor]:
 
-        if self.deterministic and index == 0:
-            np.random.seed(index + self.seed)
+        worker = torch.utils.data.get_worker_info()
+        if worker is not None:
+            # DataLoader workers inherit identical copies of the dataset RNG.
+            if self.deterministic:
+                self.rng.seed([self.seed, index])
+            elif self._worker_seed != worker.seed:
+                self._worker_seed = worker.seed
+                self.rng.seed([self.seed, worker.seed & 0xffffffff, worker.seed >> 32])
+        elif self.deterministic and index == 0:
+            self.rng.seed(self.seed)
 
         feature, answer = self._generate_single_sample(index=index)
 
@@ -410,10 +423,11 @@ class SampleGeneratorKeras(BaseGenerator, Sequence):
     """
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        Sequence.__init__(self)
 
     def __getitem__(self, batch_i: int) -> tuple[np.ndarray, np.ndarray]:
         if self.deterministic and batch_i == 0:
-            np.random.seed(batch_i + self.seed)
+            self.rng.seed(self.seed)
 
         answers = []
         batch = []

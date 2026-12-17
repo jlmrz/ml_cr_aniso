@@ -17,15 +17,15 @@ source_data = {
     'NGC1052': [182.01946755, -57.92547291, '21.5'],
     'CenA': [309.5159, 19.4173, '3.5'],
     # 'NGC6946': [95.71873,11.6729,'6.0'],
-    'M87': [283.7777, 74.4912, '18.5'],
+    'M87': [283.7777, 74.4912, '16.5'],
     'FornaxA': [240.1627, -56.6898, '20.0'],
     'NGC4102':	[138.078537, 63.072269, '18.0'],
     'NGC3079': [157.809932, 48.359931, '17.0'],
     'NGC2655': [134.923512, 32.688444, '22.0'],
     # AUGER SEYFERT
     'NGC4941': [308.805657, 57.174319, '17.0'],
-    'NGC5643': [321.442860, 15.027954, '17.5'],
-    'CircinusGalaxy': [311.325977, -3.807854, '6.5'],
+    'NGC5643': [321.442860, 15.027954, '13.0'],
+    'CircinusGalaxy': [311.325977, -3.807854, '4.0'],
 
 }
 
@@ -204,7 +204,7 @@ def load_src_sample(
 
 def f_sampler(
         args: Namespace, n_samples: int = -1,  # if < 0, sample forever
-        exclude_iso: bool = False
+        exclude_iso: bool = False, *, rng: Optional[np.random.RandomState] = None
     ) -> Generator[Tuple[int, int], None, None]:
     """
     Generator function that samples source and isotropic counts based on configuration parameters.
@@ -229,6 +229,9 @@ def f_sampler(
         If True, ensures at least one source event (Nsrc >= 1) to exclude pure isotropic case.
         Default: False
 
+    rng : numpy.random.RandomState, optional
+        Share the map generator's stream. Legacy callers use NumPy's global stream.
+
     Yields
     ------
     tuple
@@ -245,6 +248,8 @@ def f_sampler(
     3. Logarithmic sampling: When args.log_sample is True, samples logarithmically between f_src_min and f_src_max
     """
 
+    if rng is None:
+        rng = np.random
     Neecr = args.Neecr
     Fsrc = None
     if 0 <= args.f_src <= 1.:
@@ -276,11 +281,11 @@ def f_sampler(
     while n != n_samples:
         if Fsrc is None:
             if args.log_sample:
-                logN = logNmin + (logNmax-logNmin)*np.random.rand()
+                logN = logNmin + (logNmax-logNmin)*rng.rand()
                 Nsrc = int(np.round(np.exp(logN)))
                 assert N_src_min <= Nsrc <= N_src_max
             else:
-                Nsrc = np.random.randint(N_src_min, N_src_max+1)
+                Nsrc = rng.randint(N_src_min, N_src_max+1)
 
         Niso = Neecr - Nsrc
         yield Nsrc, Niso

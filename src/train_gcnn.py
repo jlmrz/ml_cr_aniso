@@ -23,6 +23,21 @@ from train import get_loss, plot_learning_curves
 from generators import SampleGeneratorKeras as SampleGenerator
 
 
+class CachedValidationGenerator(SampleGenerator):
+    """Fixed validation maps for fit() or the single-pass fraction callback."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._batches = []
+        for i in range(len(self)):
+            maps, targets = super().__getitem__(i)
+            # Keras consumes float32 features. Keep fractions at full precision.
+            self._batches.append((maps.astype(np.float32), targets))
+
+    def __getitem__(self, batch_i):
+        return self._batches[batch_i]
+
+
 def as_list(value):
     if value is None:
         return None
@@ -48,32 +63,38 @@ def main(args: DictConfig):
 
     train_config.loss = get_loss(train_config.loss)
 
+    training_seed = train_config.get("generator_seed", train_seed)
+    validation_seed = train_config.get("validation_generator_seed", val_seed)
+    testing_seed = train_config.get("test_generator_seed", test_seed)
+
     train_gen = SampleGenerator(
-        args=data_config, seed=train_seed, mfs=mf_config.train_mf,
+        args=data_config, seed=training_seed, mfs=mf_config.train_mf,
         turbulence_seeds=mf_config.train_turbulence_seeds,
     )
-    val_gen = SampleGenerator(
-        args=data_config, deterministic=True, seed=val_seed,
+    validation_generator = CachedValidationGenerator if train_config.get("cache_validation", False) else SampleGenerator
+    val_gen = validation_generator(
+        args=data_config, deterministic=True, seed=validation_seed,
+        return_frac=train_config.monitor.startswith('frac'),
         n_samples=train_config.n_validation_samples, mfs=mf_config.validation_mf,
         turbulence_seeds=mf_config.validation_turbulence_seeds,
     )
     test_gen = [
         SampleGenerator(args=data_config, deterministic=True,
-                        seed=test_seed, n_samples=train_config.n_test_samples,
+                        seed=testing_seed, n_samples=train_config.n_test_samples,
                         mfs=mf_config.test_mf, turbulence_seeds=mf_config.test_turbulence_seeds)
     ]
 
     if len(sources) > 1 and not args.multiple_hypothesis_test:
-        test_gen += [SampleGenerator(args=data_config, deterministic=True, seed=test_seed,
+        test_gen += [SampleGenerator(args=data_config, deterministic=True, seed=testing_seed,
                                      mfs=mf_config.test_mf, turbulence_seeds=mf_config.test_turbulence_seeds,
                                      n_samples=train_config.n_test_samples, sources=[s]) for s in sources]
 
-    test_b_gen = [SampleGenerator(args=data_config, deterministic=True, seed=test_seed,
+    test_b_gen = [SampleGenerator(args=data_config, deterministic=True, seed=testing_seed,
                                   n_samples=train_config.n_test_samples,
                                   mfs=mf_config.test_mf, turbulence_seeds=mf_config.test_turbulence_seeds,)]
 
     if len(sources) > 1 and not args.multiple_hypothesis_test:
-        test_b_gen += [SampleGenerator(args=data_config, deterministic=True, seed=test_seed,
+        test_b_gen += [SampleGenerator(args=data_config, deterministic=True, seed=testing_seed,
                                        n_samples=train_config.n_test_samples,
                                        sources=[s],
                                        mfs=mf_config.test_mf, turbulence_seeds=mf_config.test_turbulence_seeds,

@@ -24,6 +24,7 @@ data:
   deterministic: False
   log_sample: False
   sigmaLnE: 0.2
+  angular_smearing_deg: 0.0     # Source only, Gaussian sigma per tangent axis in degrees (0 disables it)
   EminData: null                # if not specified, uses Emin value, else cuts spectra from src_sample.. file
   n_samples: 500
   data_dir: ${directories.base}/data

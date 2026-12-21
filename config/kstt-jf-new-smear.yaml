@@ -1,0 +1,35 @@
+# From src/ use train_gcnn.py --config-name kstt-jf-new-smear.
+# Set data.data_dir to the root containing ISO/, jf/ and kstt/.
+defaults:
+  - main
+  - _self_
+
+experiment_name: kstt-jf-new-smear
+exposure: Auger
+multiple_hypothesis_test: true
+
+data:
+  source_id: NGC4941,NGC5643,CircinusGalaxy,CenA,FornaxA,M87
+  Neecr: 2635
+  Emin: 32
+  batch_size: 32
+  log_sample: true
+  sigmaLnE: 0.05
+  angular_smearing_deg: 0.5
+
+model:
+  kernel_layers: [120, 120]  # EdgeConv widths in the saved kstt-jf-new model
+  output_prefix: smear${data.angular_smearing_deg}deg_
+
+mf:
+  train_mf: [kstt, jf]
+  validation_mf: [kstt, jf]
+  validation_turbulence_seeds: [87654321, 97842539]
+
+train:
+  n_epochs: 150
+  n_early_stop: 10
+  monitor: val_loss
+  n_validation_samples: 4096
+  n_test_samples: 1000
+  cache_validation: true

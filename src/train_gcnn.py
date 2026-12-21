@@ -258,13 +258,18 @@ def main(args: DictConfig):
 
     n_sources = len(args.data.source_id.split(',')) + 1 if args.multiple_hypothesis_test else 1
 
+    model_options = {}
+    if "kernel_layers" in args.model:
+        model_options["kernel_layers"] = list(args.model.kernel_layers)
+
     model = create_model(
         args.data.Neecr, n_features=n_features, n_coords=n_coords,
         pretrained=args.model.pretrained,
         dynamic_conv=(not args.model.disable_dynamic_conv),
         n_hypothesis_tests=n_sources, lr=0.001,
         loss='categorical_crossentropy' if args.multiple_hypothesis_test else 'binary_crossentropy',
-        output_activation='softmax' if args.multiple_hypothesis_test else 'sigmoid'
+        output_activation='softmax' if args.multiple_hypothesis_test else 'sigmoid',
+        **model_options,
     )
     save_name = get_model_name(args)
 

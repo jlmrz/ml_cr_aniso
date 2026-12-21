@@ -22,6 +22,26 @@ from .exposure import create_exposure, Exposure
 from .utils import f_sampler, load_src_sample, source_data, load_turbulence_src_samples
 
 
+def smear_xyz(xyz: np.ndarray, sigma_deg: float, rng: np.random.Generator,
+              nside: int) -> np.ndarray:
+    """Perturb each unit vector in its tangent plane, then snap to HEALPix RING."""
+    if sigma_deg == 0:
+        return xyz.copy()
+
+    # Choose the least aligned axis so the tangent basis also works at the poles.
+    ref = np.eye(3)[np.argmin(np.abs(xyz), axis=1)]
+    u = np.cross(xyz, ref)
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    v = np.cross(xyz, u)
+
+    a, b = rng.normal(0, np.deg2rad(sigma_deg), size=(2, len(xyz), 1))
+    r = np.hypot(a, b)
+    # The spherical exponential map uses sin(r)/r, including its limit at r=0.
+    shifted = xyz * np.cos(r) + (a * u + b * v) * np.sinc(r / np.pi)
+    pix = hp.vec2pix(nside, *shifted.T, nest=False)
+    return np.stack(hp.pix2vec(nside, pix, nest=False), axis=1)
+
+
 class BaseGenerator(ABC):
     """
     Base class for generator.
@@ -50,6 +70,11 @@ class BaseGenerator(ABC):
         # never let a validation or test pass rewind another generator.
         self.seed = seed
         self.rng = np.random.RandomState(seed)
+        sigma = getattr(args, "angular_smearing_deg", 0.0)
+        if isinstance(sigma, bool) or not isinstance(sigma, (int, float)) or not np.isfinite(sigma) or sigma < 0:
+            raise ValueError("angular_smearing_deg must be a finite non-negative number")
+        self.angular_smearing_deg = float(sigma)
+        self._smearing_rng = self._make_smearing_rng(seed)
 
         if sampler == "auto":
             self.sampler = f_sampler(args, rng=self.rng)
@@ -110,6 +135,17 @@ class BaseGenerator(ABC):
         self.Nside = args.Nside
         self.threshold = args.threshold
         self.event_labels = event_labels
+
+    def _make_smearing_rng(self, seed):
+        # A separate stream keeps the same energies, source choices and background.
+        if self.angular_smearing_deg == 0:
+            return None
+        return np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(1,)))
+
+    def _reseed(self, seed):
+        # f_sampler holds a reference to self.rng, so reseed it in place.
+        self.rng.seed(seed)
+        self._smearing_rng = self._make_smearing_rng(seed)
 
     def _setup(self, mixture:  Union[list, None], suffix: str, sources: list):
 
@@ -310,6 +346,11 @@ class BaseGenerator(ABC):
                         len(coordinates), n_src, replace=True
                     )
                 coordinates = coordinates[src_sample]
+                # Draw independently for repeated events, after exposure selection.
+                if self._smearing_rng is not None:
+                    coordinates[:, :3] = smear_xyz(
+                        coordinates[:, :3], self.angular_smearing_deg, self._smearing_rng, self.Nside
+                    )
                 source_labels = np.ones(len(coordinates), dtype=int)
 
         if Niso > 0:
@@ -401,12 +442,12 @@ class SampleGeneratorTorch(BaseGenerator, Dataset):
         if worker is not None:
             # DataLoader workers inherit identical copies of the dataset RNG.
             if self.deterministic:
-                self.rng.seed([self.seed, index])
+                self._reseed([self.seed, index])
             elif self._worker_seed != worker.seed:
                 self._worker_seed = worker.seed
-                self.rng.seed([self.seed, worker.seed & 0xffffffff, worker.seed >> 32])
+                self._reseed([self.seed, worker.seed & 0xffffffff, worker.seed >> 32])
         elif self.deterministic and index == 0:
-            self.rng.seed(self.seed)
+            self._reseed(self.seed)
 
         feature, answer = self._generate_single_sample(index=index)
 
@@ -427,7 +468,7 @@ class SampleGeneratorKeras(BaseGenerator, Sequence):
 
     def __getitem__(self, batch_i: int) -> tuple[np.ndarray, np.ndarray]:
         if self.deterministic and batch_i == 0:
-            self.rng.seed(self.seed)
+            self._reseed(self.seed)
 
         answers = []
         batch = []

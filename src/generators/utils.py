@@ -5,36 +5,30 @@ from argparse import Namespace
 
 import lzma
 
+if __package__ == "generators":  # train_gcnn.py from src/
+    from simulations.source_catalog import ALL_SOURCE_DATA
+elif __package__:  # src.generators or ml_cr_aniso.src.generators
+    from ..simulations.source_catalog import ALL_SOURCE_DATA
+else:  # Standalone metadata checks using runpy without importing the ML stack.
+    from runpy import run_path
+
+    catalog_path = Path(__file__).resolve().parents[1] / "simulations" / "source_catalog.py"
+    ALL_SOURCE_DATA = run_path(str(catalog_path))["ALL_SOURCE_DATA"]
+
 train_seed = 0
 val_seed = 2 ** 20
 test_seed = 2 ** 26
 
 
-source_data = {
-    # Name : [source_lon, source_lat, D_src]
-    'M82': [141.4095, 40.5670, '3.5'],
-    'NGC1068': [172.10401114, -51.93361399, '16.0'],
-    'NGC1052': [182.01946755, -57.92547291, '21.5'],
-    'CenA': [309.5159, 19.4173, '3.5'],
-    # 'NGC6946': [95.71873,11.6729,'6.0'],
-    'M87': [283.7777, 74.4912, '16.5'],
-    'FornaxA': [240.1627, -56.6898, '20.0'],
-    'NGC4102':	[138.078537, 63.072269, '18.0'],
-    'NGC3079': [157.809932, 48.359931, '17.0'],
-    'NGC2655': [134.923512, 32.688444, '22.0'],
-    # AUGER SEYFERT
-    'NGC4941': [308.805657, 57.174319, '17.0'],
-    'NGC5643': [321.442860, 15.027954, '13.0'],
-    'CircinusGalaxy': [311.325977, -3.807854, '4.0'],
-
-}
+# Analysis code can temporarily select archived distances without changing simulations.
+source_data = ALL_SOURCE_DATA.copy()
 
 
 def get_source_data(source_id):
-    if source_id in source_data:
+    try:
         return tuple(source_data[source_id])
-    else:
-        raise ValueError('Unknown source!')
+    except KeyError:
+        raise ValueError(f"Unknown source: {source_id}") from None
 
 
 def load_turbulence_src_samples(
@@ -46,7 +40,7 @@ def load_turbulence_src_samples(
     """
     Load source samples stored as:
 
-        data/<gmf>/sources/turbulence/<seed>/src_sample_<source>_...txt.xz
+        data/<gmf>/sources/turbulence/<seed>/<scenario>/src_sample_<source>_...txt.xz
 
     Each yielded item contains all requested sources for one consistent
     (GMF, turbulent seed) realization.

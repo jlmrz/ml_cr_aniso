@@ -16,9 +16,8 @@ from keras.models import Model
 from models import create_model, get_model_name
 
 from beta import calc_detectable_frac
-from generators.utils import (
-    source_data, train_seed, val_seed, test_seed,
-)
+from generators.utils import train_seed, val_seed, test_seed
+from simulations.source_catalog import SOURCE_DATA as source_data
 from train import get_loss, plot_learning_curves
 from generators import SampleGeneratorKeras as SampleGenerator
 
@@ -54,7 +53,7 @@ def main(args: DictConfig):
     data_config = args.data
 
     if data_config.source_id == 'all':
-        data_config.source_id = ','.join(sorted(source_data.keys()))
+        data_config.source_id = ','.join(source_data)
 
     sources = sorted(data_config.source_id.split(','))
 

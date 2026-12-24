@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from astropy import units as u
-from astropy.coordinates import SkyCoord
+from astropy.coordinates import CartesianRepresentation, SkyCoord
 import numpy as np
 from typing import List, Optional
 
@@ -57,14 +57,30 @@ class GeometricExposure(Exposure):
         self._cos_max_theta = np.cos(max_theta_deg * np.pi / 180)
         self._sin_detector_lat = np.sin(detector_latitude_deg * np.pi / 180)
         self._cos_detector_lat = np.cos(detector_latitude_deg * np.pi / 180)
+        # Only declination matters. Rotate the Galactic basis once per detector.
+        basis = CartesianRepresentation(np.eye(3) * u.one)
+        self._icrs_z = SkyCoord(basis, frame="galactic").icrs.cartesian.z.value
 
     @property
     def energy_dependent(self):
         return False
 
+    def gal_exposure(self, l, b, energy_EeV=0):
+        """Geometric exposure for Galactic longitude and latitude in degrees."""
+        lon = np.deg2rad(l, dtype=np.float64)
+        lat = np.deg2rad(b, dtype=np.float64)
+        if np.any(np.abs(lat) > np.pi / 2):
+            raise ValueError("Galactic latitude must be between -90 and 90 degrees")
+
+        # The ICRS z component of a unit direction is sin(declination).
+        x, y, z = self._icrs_z
+        sin_dec = np.cos(lat) * (x * np.cos(lon) + y * np.sin(lon)) + z * np.sin(lat)
+        dec_deg = np.rad2deg(np.arcsin(np.clip(sin_dec, -1.0, 1.0)))
+        return self.eq_exposure(None, dec_deg, energy_EeV=energy_EeV)
+
     def eq_exposure(
             self,
-            ra_deg: List[float],
+            ra_deg: Optional[List[float]],
             dec_deg: List[float],
             energy_EeV: Optional[List[float]] = None
     ) -> np.ndarray:
@@ -78,9 +94,7 @@ class GeometricExposure(Exposure):
         sin_dec = np.sin(dec)
 
         xi = (self._cos_max_theta - self._sin_detector_lat * sin_dec) / (cos_dec * self._cos_detector_lat)
-        xi[xi > 1] = 1
-        xi[xi < -1] = -1
-        alpha_m = np.arccos(xi)
+        alpha_m = np.arccos(np.clip(xi, -1.0, 1.0))
         exposure = np.sin(alpha_m)*self._cos_detector_lat*cos_dec + alpha_m*self._sin_detector_lat*sin_dec
         return exposure
 
